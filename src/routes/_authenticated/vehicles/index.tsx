@@ -20,12 +20,15 @@ import { formatNumber } from "@/lib/format";
 import {
   deleteVehicle,
   getVehicles,
+  updateVehicleStatus,
   VEHICLE_STATUS_LABELS,
   VEHICLE_STATUSES,
   type Vehicle,
   type VehicleStatus,
 } from "@/lib/vehicles.functions";
 import { notifyMutationError } from "@/lib/notify-mutation-error";
+
+const ARCHIVED_STATUSES: string[] = ["HORS_SERVICE", "VENDU"];
 
 export const Route = createFileRoute("/_authenticated/vehicles/")({
   validateSearch: z.object({ create: z.literal("true").optional() }),
@@ -39,7 +42,7 @@ function VehiclesPage() {
   const [open, setOpen] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | VehicleStatus>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ACTIVE" | "ALL" | VehicleStatus>("ACTIVE");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const { confirm, dialog } = useConfirm();
 
@@ -68,18 +71,24 @@ function VehiclesPage() {
 
   function handleDelete(vehicle: Vehicle) {
     confirm({
-      title: "Supprimer ce véhicule",
-      description: `Supprimer le véhicule "${vehicle.registration}" ? Cette action est irréversible.`,
+      title: "Retirer ce véhicule de la flotte",
+      description: `Retirer "${vehicle.registration}" ? S’il n’a encore aucun historique (courses, entretiens, dépenses), il est supprimé. Sinon, il est simplement archivé en « Hors service » : il disparaît de la liste, mais son historique et vos chiffres restent intacts.`,
       variant: "destructive",
       onConfirm: async () => {
         try {
           await deleteVehicle({ data: { id: vehicle.id } });
           await refresh();
           toast.success("Véhicule supprimé.");
-        } catch (error: unknown) {
-          console.error(error);
-          notifyMutationError(error, "Impossible de supprimer le véhicule.");
-          throw error;
+        } catch {
+          try {
+            await updateVehicleStatus({ data: { id: vehicle.id, status: "HORS_SERVICE" } });
+            await refresh();
+            toast.success("Véhicule archivé (Hors service). Son historique est conservé.");
+          } catch (error: unknown) {
+            console.error(error);
+            notifyMutationError(error, "Impossible de retirer le véhicule.");
+            throw error;
+          }
         }
       },
     });
@@ -100,7 +109,8 @@ function VehiclesPage() {
       const matchesSearch =
         !term ||
         [vehicle.registration, vehicle.brand, vehicle.model].some((field) => field?.toLowerCase().includes(term));
-      const matchesStatus = statusFilter === "ALL" || vehicle.status === statusFilter;
+      const matchesStatus = statusFilter === "ALL"
+        || (statusFilter === "ACTIVE" ? !ARCHIVED_STATUSES.includes(vehicle.status ?? "") : vehicle.status === statusFilter);
       const matchesType = typeFilter === "ALL" || vehicle.type === typeFilter;
       return matchesSearch && matchesStatus && matchesType;
     });
@@ -158,7 +168,8 @@ function VehiclesPage() {
           <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="ALL">Tous les statuts</SelectItem>
+              <SelectItem value="ACTIVE">Flotte active</SelectItem>
+              <SelectItem value="ALL">Tous (y compris archivés)</SelectItem>
               {VEHICLE_STATUSES.map((status) => <SelectItem key={status} value={status}>{VEHICLE_STATUS_LABELS[status]}</SelectItem>)}
             </SelectContent>
           </Select>

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,8 +16,6 @@ import {
   type VehicleStatus,
   type VehicleValues,
 } from "@/lib/vehicles.functions";
-import { getWallets } from "@/lib/wallet.functions";
-import { getDrivers, type DriverWithEmployee } from "@/lib/drivers.functions";
 import { notifyMutationError } from "@/lib/notify-mutation-error";
 
 type Props = {
@@ -97,14 +94,6 @@ function optionalText(value: string) {
 }
 
 export default function VehicleForm({ vehicle, onSuccess }: Props) {
-  const { data: wallets = [] } = useQuery({
-    queryKey: ["wallets"],
-    queryFn: () => getWallets(),
-  });
-  const { data: drivers = [] } = useQuery({
-    queryKey: ["drivers"],
-    queryFn: () => getDrivers(),
-  });
   const [form, setForm] = useState<VehicleFormState>(emptyForm);
   const [loading, setLoading] = useState(false);
   const isEditing = Boolean(vehicle);
@@ -116,16 +105,6 @@ export default function VehicleForm({ vehicle, onSuccess }: Props) {
   async function save() {
     if (!form.registration.trim()) {
       toast.error("L'immatriculation est obligatoire.");
-      return;
-    }
-
-    if (!form.brand.trim()) {
-      toast.error("La marque est obligatoire.");
-      return;
-    }
-
-    if (!form.model.trim()) {
-      toast.error("Le modèle est obligatoire.");
       return;
     }
 
@@ -183,38 +162,32 @@ export default function VehicleForm({ vehicle, onSuccess }: Props) {
     }
   }
 
+  const field = (key: keyof VehicleFormState) => ({
+    value: form[key],
+    onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
+  });
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <section className="rounded-xl border p-5">
-        <h2 className="mb-4 text-lg font-bold">Informations générales</h2>
+        <h2 className="mb-1 text-lg font-bold">Le véhicule</h2>
+        <p className="mb-4 text-sm text-muted-foreground">Seule l’immatriculation est obligatoire. Le reste peut être complété plus tard.</p>
         <div className="grid gap-4 md:grid-cols-2">
-          <div>
+          <div className="md:col-span-2">
             <Label htmlFor="vehicle-registration">Immatriculation *</Label>
-            <Input id="vehicle-registration" value={form.registration} onChange={(event) => setForm({ ...form, registration: event.target.value })} />
+            <Input id="vehicle-registration" autoFocus placeholder="Ex. 1234AB01" {...field("registration")} />
           </div>
           <div>
-            <Label htmlFor="vehicle-brand">Marque *</Label>
-            <Input id="vehicle-brand" value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} />
+            <Label htmlFor="vehicle-brand">Marque</Label>
+            <Input id="vehicle-brand" placeholder="Ex. HYUNDAI" {...field("brand")} />
           </div>
           <div>
-            <Label htmlFor="vehicle-model">Modèle *</Label>
-            <Input id="vehicle-model" value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} />
+            <Label htmlFor="vehicle-model">Modèle</Label>
+            <Input id="vehicle-model" placeholder="Ex. MIGHTY" {...field("model")} />
           </div>
           <div>
             <Label htmlFor="vehicle-type">Type</Label>
-            <Input id="vehicle-type" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })} />
-          </div>
-          <div>
-            <Label htmlFor="vehicle-year">Année</Label>
-            <Input id="vehicle-year" type="number" min="1886" value={form.year} onChange={(event) => setForm({ ...form, year: event.target.value })} />
-          </div>
-          <div>
-            <Label htmlFor="vehicle-kilometrage">Kilométrage</Label>
-            <Input id="vehicle-kilometrage" type="number" min="0" value={form.kilometrage} onChange={(event) => setForm({ ...form, kilometrage: event.target.value })} />
-          </div>
-          <div>
-            <Label htmlFor="vehicle-color">Couleur</Label>
-            <Input id="vehicle-color" value={form.color} onChange={(event) => setForm({ ...form, color: event.target.value })} />
+            <Input id="vehicle-type" placeholder="Ex. CAMION" {...field("type")} />
           </div>
           <div>
             <Label htmlFor="vehicle-status">Statut</Label>
@@ -225,84 +198,73 @@ export default function VehicleForm({ vehicle, onSuccess }: Props) {
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Label htmlFor="vehicle-chassis-number">Numéro de châssis</Label>
-            <Input id="vehicle-chassis-number" value={form.chassis_number} onChange={(event) => setForm({ ...form, chassis_number: event.target.value })} />
-          </div>
-          <div>
-            <Label htmlFor="vehicle-engine-number">Numéro moteur</Label>
-            <Input id="vehicle-engine-number" value={form.engine_number} onChange={(event) => setForm({ ...form, engine_number: event.target.value })} />
-          </div>
-          <div className="md:col-span-2">
-            <Label htmlFor="vehicle-driver">Chauffeur affecté</Label>
-            <Select value={form.driver_id || undefined} disabled>
-              <SelectTrigger id="vehicle-driver">
-                <SelectValue placeholder="Aucun chauffeur affecté" />
-              </SelectTrigger>
-              <SelectContent>
-                {drivers.map((driver: DriverWithEmployee) => (
-                  <SelectItem key={driver.id} value={driver.id}>
-                    {[driver.employees?.nom, driver.employees?.prenom].filter(Boolean).join(" ") || "Chauffeur sans nom"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         </div>
       </section>
 
       <section className="rounded-xl border p-5">
-        <h2 className="mb-4 text-lg font-bold">Achat du véhicule</h2>
+        <h2 className="mb-1 text-lg font-bold">Achat <span className="text-sm font-normal text-muted-foreground">(facultatif)</span></h2>
+        <p className="mb-4 text-sm text-muted-foreground">Si vous indiquez un prix, la dépense est automatiquement enregistrée dans la caisse choisie.</p>
         <div className="grid gap-4 md:grid-cols-2">
           <div>
             <Label htmlFor="vehicle-purchase-price">Prix d'achat (FCFA)</Label>
-            <Input id="vehicle-purchase-price" type="number" min="0" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} />
+            <Input id="vehicle-purchase-price" type="number" min="0" inputMode="numeric" {...field("purchase_price")} />
           </div>
           <div>
-            <Label htmlFor="vehicle-purchase-date">Date d'achat</Label>
-            <Input id="vehicle-purchase-date" type="date" value={form.purchase_date} onChange={(event) => setForm({ ...form, purchase_date: event.target.value })} />
-          </div>
-          <div>
-            <Label htmlFor="vehicle-purchase-wallet">Wallet de paiement</Label>
+            <Label htmlFor="vehicle-purchase-wallet">Payé depuis</Label>
             <WalletSelect
               id="vehicle-purchase-wallet"
               value={form.purchase_wallet_id}
               onValueChange={(value) => setForm({ ...form, purchase_wallet_id: value })}
-              placeholder="Choisir…"
+              placeholder="Choisir la caisse…"
             />
           </div>
           <div>
-            <Label htmlFor="vehicle-supplier">Fournisseur</Label>
-            <Input id="vehicle-supplier" value={form.supplier} onChange={(event) => setForm({ ...form, supplier: event.target.value })} />
+            <Label htmlFor="vehicle-purchase-date">Date d'achat</Label>
+            <Input id="vehicle-purchase-date" type="date" {...field("purchase_date")} />
+          </div>
+          <div>
+            <Label htmlFor="vehicle-supplier">Vendeur</Label>
+            <Input id="vehicle-supplier" {...field("supplier")} />
           </div>
         </div>
       </section>
 
-      <section className="rounded-xl border p-5">
-        <h2 className="mb-4 text-lg font-bold">Description et photo</h2>
-        <div className="space-y-4">
+      <details className="rounded-xl border p-5">
+        <summary className="cursor-pointer font-semibold">Plus de détails <span className="font-normal text-muted-foreground">(châssis, moteur, année, photo…)</span></summary>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <div>
+            <Label htmlFor="vehicle-year">Année</Label>
+            <Input id="vehicle-year" type="number" min="1886" {...field("year")} />
+          </div>
+          <div>
+            <Label htmlFor="vehicle-kilometrage">Kilométrage actuel</Label>
+            <Input id="vehicle-kilometrage" type="number" min="0" {...field("kilometrage")} />
+          </div>
+          <div>
+            <Label htmlFor="vehicle-color">Couleur</Label>
+            <Input id="vehicle-color" {...field("color")} />
+          </div>
+          <div>
+            <Label htmlFor="vehicle-chassis-number">Numéro de châssis</Label>
+            <Input id="vehicle-chassis-number" {...field("chassis_number")} />
+          </div>
+          <div>
+            <Label htmlFor="vehicle-engine-number">Numéro moteur</Label>
+            <Input id="vehicle-engine-number" {...field("engine_number")} />
+          </div>
           <div>
             <Label htmlFor="vehicle-photo">URL de la photo</Label>
-            <Input id="vehicle-photo" type="url" value={form.photo_url} onChange={(event) => setForm({ ...form, photo_url: event.target.value })} />
+            <Input id="vehicle-photo" type="url" {...field("photo_url")} />
           </div>
-          <div>
+          <div className="md:col-span-2">
             <Label htmlFor="vehicle-description">Description</Label>
-            <Textarea id="vehicle-description" rows={4} placeholder="Description du véhicule…" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+            <Textarea id="vehicle-description" rows={3} {...field("description")} />
           </div>
         </div>
-      </section>
+      </details>
 
-      <section className="rounded-xl border bg-muted/30 p-5">
-        <h2 className="text-lg font-bold">Résumé financier</h2>
-        <div className="mt-4 space-y-3 text-sm">
-          <div className="flex justify-between gap-4"><span>Prix d'achat</span><span className="font-semibold">{Number(form.purchase_price || 0).toLocaleString("fr-FR")} FCFA</span></div>
-          <div className="flex justify-between gap-4"><span>Wallet</span><span>{wallets.find((wallet) => wallet.id === form.purchase_wallet_id)?.name ?? "-"}</span></div>
-          <div className="flex justify-between gap-4"><span>Fournisseur</span><span>{form.supplier || "-"}</span></div>
-        </div>
-      </section>
-
-      <Button className="w-full" disabled={loading} onClick={save}>
-        {loading ? (isEditing ? "Mise à jour…" : "Création…") : (isEditing ? "Mettre à jour le véhicule" : "Créer le véhicule")}
+      <Button className="w-full" disabled={loading || !form.registration.trim()} onClick={save}>
+        {loading ? "Enregistrement…" : (isEditing ? "Enregistrer les modifications" : "Ajouter le véhicule")}
       </Button>
     </div>
   );

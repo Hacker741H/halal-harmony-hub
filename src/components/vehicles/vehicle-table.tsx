@@ -188,7 +188,7 @@ export function VehicleTable({ vehicles, loading, error, onEdit, onDelete }: Pro
                         Modifier
                       </DropdownMenuItem>
                       <DropdownMenuItem className="text-red-600 focus:text-red-600" onClick={() => onDelete?.(vehicle)}>
-                        Supprimer
+                        Retirer de la flotte
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>

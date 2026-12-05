@@ -1,9 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, CircleDollarSign, Clock3, Plus, Route as RouteIcon, TrendingUp, WalletCards } from "lucide-react";
+import { CalendarDays, CircleDollarSign, Clock3, Plus, Zap, Route as RouteIcon, TrendingUp, WalletCards } from "lucide-react";
 import { useState } from "react";
 
 import { CourseTable } from "@/components/courses/course-table";
+import { CourseExpressForm } from "@/components/courses/course-express-form";
 import { CourseWizard } from "@/components/courses/course-wizard";
 import { ClientSelect, DriverSelect, VehicleSelect } from "@/components/selects/entity-selects";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ function CoursesPage() {
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [expressOpen, setExpressOpen] = useState(false);
   const pageSize = 20;
   const canReadFinance = can("missions.finance.read");
 
@@ -95,7 +97,7 @@ function CoursesPage() {
         description="Un espace de pilotage pour voir le transport, les coûts et les encaissements sans quitter votre flux opérationnel."
         variant="surface"
         glow
-        actions={can("missions.create") ? <Button className="shrink-0 shadow-sm" onClick={() => setWizardOpen(true)}><Plus className="mr-2 size-4" />Nouvelle Course</Button> : undefined}
+        actions={can("missions.create") ? <div className="flex shrink-0 flex-wrap gap-2"><Button className="shadow-sm" onClick={() => setExpressOpen(true)}><Zap className="mr-2 size-4" />Course revenue (saisie express)</Button><Button variant="outline" onClick={() => setWizardOpen(true)}><Plus className="mr-2 size-4" />Planifier une Course</Button></div> : undefined}
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <HeroKpi icon={Clock3} label="Courses actives" value={summaryUnavailable ? null : String(overview.active)} detail="Planifiées ou en cours" tone="info" />
@@ -137,6 +139,9 @@ function CoursesPage() {
         <div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>Précédent</Button><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}>Suivant</Button></div>
       </div>
 
+      <Dialog open={expressOpen} onOpenChange={setExpressOpen}>
+        <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto"><DialogHeader><DialogTitle>Course revenue — tout enregistrer en une fois</DialogTitle></DialogHeader><CourseExpressForm onDone={(result) => { setExpressOpen(false); void navigate({ to: "/courses/$courseId", params: { courseId: result.courseId } }); }} /></DialogContent>
+      </Dialog>
       <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
         <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto"><DialogHeader><DialogTitle>Nouvelle Course</DialogTitle></DialogHeader><CourseWizard onSuccess={(courseId) => { setWizardOpen(false); void navigate({ to: "/courses/$courseId", params: { courseId } }); }} /></DialogContent>
       </Dialog>
