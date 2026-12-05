@@ -63,30 +63,9 @@ export const getDashboardStats = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<DashboardStats> => {
     const { supabase } = context;
-    const permissionCodes = new Set(await getPermissionCodesForClient(supabase));
-    const mayGenerateNotifications = permissionCodes.has("notifications.manage");
-    const canReadCourseFinance = permissionCodes.has("missions.finance.read");
-    if (mayGenerateNotifications) {
-      const { data: latestRun, error: latestRunError } = await supabase
-        .from("notification_generation_runs")
-        .select("completed_at, status")
-        .eq("status", "SUCCEEDED")
-        .order("completed_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (latestRunError) throw latestRunError;
-
-      const lastSuccessAt = latestRun?.completed_at ? Date.parse(latestRun.completed_at) : Number.NaN;
-      const fallbackIsDue = !Number.isFinite(lastSuccessAt) || Date.now() - lastSuccessAt > 26 * 60 * 60 * 1000;
-      if (fallbackIsDue) {
-        const { data: run, error } = await supabase.rpc("generate_notifications_dashboard_fallback");
-        if (error) throw error;
-        if (run?.status === "FAILED") {
-          throw new Error(run.error_message ?? "La génération de secours des alertes a échoué.");
-        }
-      }
-    }
-
+    // PERF (déc. 2026) : tout ce qui ne dépend de rien part en parallèle,
+    // au lieu de 4 étapes réseau enchaînées (permissions → dernier passage du
+    // générateur d'alertes → indicateurs → détails des Courses).
     const today = new Date();
     const iso = (d: Date) => d.toISOString().slice(0, 10);
     const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
@@ -94,21 +73,7 @@ export const getDashboardStats = createServerFn({ method: "GET" })
     const in30 = new Date(today);
     in30.setDate(in30.getDate() + 30);
 
-    const [
-      revToday,
-      revMonth,
-      expMonth,
-      cntMotos,
-      cntVeh,
-      cntEmp,
-      cntDriversActifs,
-      cntFarms,
-      docsExp,
-      recentFinanceOperations,
-      wallets,
-      notificationSummary,
-      courseRows,
-    ] = await Promise.all([
+    const mainBatch = Promise.all([
       supabase
         .from("finance_operations")
         .select("amount")
@@ -156,6 +121,62 @@ export const getDashboardStats = createServerFn({ method: "GET" })
         .order("created_at", { ascending: false })
         .limit(500),
     ]);
+    const courseDetailBatchPromise = Promise.all([
+      supabase.from("transport_mission_expenses").select("mission_id, amount, status"),
+      supabase.from("transport_invoices").select("mission_id, client_id, total_amount, status"),
+      supabase.from("transport_invoice_payments").select("mission_id, amount, status"),
+      supabase.from("transport_clients").select("id, display_name"),
+      supabase.from("vehicles").select("id, registration"),
+      supabase.from("drivers").select("id, employees(nom, prenom)"),
+    ]);
+    const latestRunPromise = supabase
+      .from("notification_generation_runs")
+      .select("completed_at, status")
+      .eq("status", "SUCCEEDED")
+      .order("completed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const [permissionCodeList, latestRunResult, courseDetailBatch] = await Promise.all([
+      getPermissionCodesForClient(supabase),
+      latestRunPromise,
+      courseDetailBatchPromise,
+    ]);
+    const permissionCodes = new Set(permissionCodeList);
+    const mayGenerateNotifications = permissionCodes.has("notifications.manage");
+    const canReadCourseFinance = permissionCodes.has("missions.finance.read");
+    let fallbackRan = false;
+    if (mayGenerateNotifications) {
+      const { data: latestRun, error: latestRunError } = latestRunResult;
+      if (latestRunError) throw latestRunError;
+
+      const lastSuccessAt = latestRun?.completed_at ? Date.parse(latestRun.completed_at) : Number.NaN;
+      const fallbackIsDue = !Number.isFinite(lastSuccessAt) || Date.now() - lastSuccessAt > 26 * 60 * 60 * 1000;
+      if (fallbackIsDue) {
+        const { data: run, error } = await supabase.rpc("generate_notifications_dashboard_fallback");
+        if (error) throw error;
+        if (run?.status === "FAILED") {
+          throw new Error(run.error_message ?? "La génération de secours des alertes a échoué.");
+        }
+        fallbackRan = true;
+      }
+    }
+
+    const [
+      revToday,
+      revMonth,
+      expMonth,
+      cntMotos,
+      cntVeh,
+      cntEmp,
+      cntDriversActifs,
+      cntFarms,
+      docsExp,
+      recentFinanceOperations,
+      wallets,
+      notificationSummary,
+      courseRows,
+    ] = await mainBatch;
 
     const sum = (rows: { amount: number | string | null }[] | null | undefined) =>
       (rows ?? []).reduce((acc, row) => acc + Number(row.amount ?? 0), 0);
@@ -179,22 +200,19 @@ export const getDashboardStats = createServerFn({ method: "GET" })
       .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))
       .slice(0, 8);
 
-    if (notificationSummary.error) throw notificationSummary.error;
-    const notificationCounts = notificationSummary.data;
+    const freshSummary = fallbackRan ? await supabase.rpc("get_notification_summary_counts").single() : notificationSummary;
+    if (freshSummary.error) throw freshSummary.error;
+    const notificationCounts = freshSummary.data;
     const courses = courseRows.data ?? [];
     const activeCourses = courses.filter((course) => course.status === "PLANNED" || course.status === "IN_PROGRESS");
     const completedCourses = courses.filter((course) => course.status === "COMPLETED" || course.status === "CLOSED");
     const lateCourses = activeCourses.filter((course) => course.planned_arrival_at !== null && course.planned_arrival_at < new Date().toISOString()).length;
     const courseIds = courses.map((course) => course.id);
+    const courseIdSet = new Set(courseIds);
+    const onlyListed = <T extends { mission_id: string }>(result: { data: T[] | null } | null) =>
+      result ? { data: (result.data ?? []).filter((row) => courseIdSet.has(row.mission_id)) } : null;
     const [courseExpenses, courseInvoices, coursePayments, courseClients, courseVehicles, courseDrivers] = canReadCourseFinance && courseIds.length
-      ? await Promise.all([
-        supabase.from("transport_mission_expenses").select("mission_id, amount, status").in("mission_id", courseIds),
-        supabase.from("transport_invoices").select("mission_id, client_id, total_amount, status").in("mission_id", courseIds),
-        supabase.from("transport_invoice_payments").select("mission_id, amount, status").in("mission_id", courseIds),
-        supabase.from("transport_clients").select("id, display_name").in("id", courses.map((course) => course.client_id)),
-        supabase.from("vehicles").select("id, registration").in("id", courses.flatMap((course) => course.vehicle_id ? [course.vehicle_id] : [])),
-        supabase.from("drivers").select("id, employees(nom, prenom)").in("id", courses.flatMap((course) => course.driver_id ? [course.driver_id] : [])),
-      ])
+      ? [onlyListed(courseDetailBatch[0]), onlyListed(courseDetailBatch[1]), onlyListed(courseDetailBatch[2]), courseDetailBatch[3], courseDetailBatch[4], courseDetailBatch[5]]
       : [null, null, null, null, null, null];
     const courseExpenseRows = courseExpenses?.data ?? [];
     const courseInvoiceRows = courseInvoices?.data ?? [];

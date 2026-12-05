@@ -133,10 +133,9 @@ function valuesPayload(values: Partial<CourseValues>): Json {
 function mapRows<T extends { mission_id: string }>(rows: T[], missionIds: string[]) { return new Map(missionIds.map((id) => [id, rows.filter((row) => row.mission_id === id)])); }
 
 export const getCourses = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).validator(courseListSchema).handler(async ({ context, data }): Promise<{ courses: CourseListItem[]; total: number }> => {
-  if (data.operationScope) {
-    const { error } = await context.supabase.rpc("get_transport_operations_read_access", { p_scope: data.operationScope });
-    if (error) throw error;
-  }
+  // PERF : contrôle d'accès, permissions et liste partent en parallèle.
+  const accessCheck = data.operationScope ? context.supabase.rpc("get_transport_operations_read_access", { p_scope: data.operationScope }) : Promise.resolve({ error: null });
+  const permissionCodesPromise = getPermissionCodesForClient(context.supabase);
   const from = (data.page - 1) * data.pageSize;
   let query = context.supabase.from("transport_missions").select("*", { count: "exact" }).order("created_at", { ascending: false }).range(from, from + data.pageSize - 1);
   if (data.status) query = query.eq("status", data.status);
@@ -149,11 +148,12 @@ export const getCourses = createServerFn({ method: "GET" }).middleware([requireS
     const term = data.search.replace(/[%,()]/g, " ");
     query = query.or(`mission_number.ilike.%${term}%,departure_location.ilike.%${term}%,destination_location.ilike.%${term}%,cargo_description.ilike.%${term}%,reference.ilike.%${term}%`);
   }
-  const { data: courses, count, error } = await query;
+  const [{ error: accessError }, { data: courses, count, error }, permissionCodeList] = await Promise.all([accessCheck, query, permissionCodesPromise]);
+  if (accessError) throw accessError;
   if (error) throw error;
   const rows = courses ?? [];
   const ids = rows.map((course) => course.id);
-  const permissionCodes = new Set(await getPermissionCodesForClient(context.supabase));
+  const permissionCodes = new Set(permissionCodeList);
   const canReadFinance = permissionCodes.has("missions.finance.read");
   const [clientsResult, vehiclesResult, driversResult, expensesResult, invoicesResult, paymentsResult] = await Promise.all([
     rows.length ? context.supabase.from("transport_clients").select("id, display_name").in("id", rows.map((course) => course.client_id)) : Promise.resolve({ data: [], error: null }),
@@ -200,9 +200,9 @@ function toQueryError(error: { message: string; code?: string }, context: string
 }
 
 export const getCourse = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).validator(idSchema).handler(async ({ context, data }): Promise<CourseDetail> => {
-  const { data: course, error } = await context.supabase.from("transport_missions").select("*").eq("id", data).maybeSingle();
+  const [{ data: course, error }, permissionCodeList] = await Promise.all([context.supabase.from("transport_missions").select("*").eq("id", data).maybeSingle(), getPermissionCodesForClient(context.supabase)]);
   if (error) throw toQueryError(error, "Course -- fiche principale"); if (!course) throw new Error("Course introuvable ou non autorisée.");
-  const permissionCodes = new Set(await getPermissionCodesForClient(context.supabase)); const canReadFinance = permissionCodes.has("missions.finance.read");
+  const permissionCodes = new Set(permissionCodeList); const canReadFinance = permissionCodes.has("missions.finance.read");
   const [clientResult, vehicleResult, driverResult, expensesResult, invoiceResult, paymentsResult, financialResult] = await Promise.all([
     context.supabase.from("transport_clients").select("display_name").eq("id", course.client_id).maybeSingle(),
     course.vehicle_id ? context.supabase.from("vehicles").select("id, registration, brand, model, kilometrage, status").eq("id", course.vehicle_id).maybeSingle() : Promise.resolve({ data: null, error: null }),

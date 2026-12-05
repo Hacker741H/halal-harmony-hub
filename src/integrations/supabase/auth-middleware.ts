@@ -89,17 +89,38 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
       }
     );
 
-    const { data, error } = await supabase.auth.getUser(token);
+    // PERF (déc. 2026) : vérification locale de la signature du jeton (clés
+    // ES256 publiées par Supabase, mises en cache au niveau du processus) au
+    // lieu d'un aller-retour réseau vers le service Auth à CHAQUE appel serveur.
+    // Les jetons à algorithme symétrique retombent automatiquement sur getUser().
+    // La base revérifie de toute façon le jeton (RLS) à chaque requête.
+    // Filet de sécurité : si la vérification locale échoue pour une raison
+    // quelconque, on retombe sur l'ancienne vérification réseau (getUser).
+    let user: { id: string; email?: string; user_metadata: Record<string, unknown>; app_metadata: Record<string, unknown> };
+    const claims = await supabase.auth.getClaims(token)
+      .then(({ data, error }) => (error ? null : data?.claims ?? null))
+      .catch(() => null);
 
-if (error || !data.user) {
-  throw new Error("Unauthorized: Invalid token");
-}
+    if (claims?.sub) {
+      user = {
+        id: claims.sub,
+        email: typeof claims.email === "string" ? claims.email : undefined,
+        user_metadata: (claims.user_metadata ?? {}) as Record<string, unknown>,
+        app_metadata: (claims.app_metadata ?? {}) as Record<string, unknown>,
+      };
+    } else {
+      const { data, error } = await supabase.auth.getUser(token);
+      if (error || !data.user) {
+        throw new Error("Unauthorized: Invalid token");
+      }
+      user = data.user;
+    }
 
 return next({
   context: {
     supabase,
-    userId: data.user.id,
-    user: data.user,
+    userId: user.id,
+    user,
   },
 });
   },

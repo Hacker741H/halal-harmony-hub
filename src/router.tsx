@@ -97,6 +97,10 @@ export const getRouter = () => {
     // que __root.tsx, donc jamais de doublon même si plusieurs mutations
     // échouent dans le même instant.
     mutationCache: new MutationCache({
+      onSuccess: () => {
+        if (typeof window === "undefined") return;
+        void queryClient.invalidateQueries();
+      },
       onError: (error) => {
         if (typeof window === "undefined") return;
         if (isSessionExpiredError(error)) {
@@ -111,7 +115,11 @@ export const getRouter = () => {
     }),
     defaultOptions: {
       queries: {
-        staleTime: 10_000,
+        // PERF : une donnée chargée il y a moins de 30 s est réutilisée telle
+        // quelle (navigation instantanée). Toute mutation réussie marque
+        // l'ensemble du cache comme périmé (voir mutationCache.onSuccess),
+        // donc un solde ou une liste ne reste pas figé après une saisie.
+        staleTime: 30_000,
       },
     },
   });
@@ -120,6 +128,8 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    // PERF : le code d'une page est préchargé dès le survol de son lien.
+    defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
   });
 
