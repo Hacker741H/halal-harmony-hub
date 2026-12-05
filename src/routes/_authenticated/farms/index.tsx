@@ -6,6 +6,8 @@ import { Landmark, Leaf, MapPin, Plus, Search, Sprout } from "lucide-react";
 
 import { FarmForm } from "@/components/farms/farm-form";
 import { FarmTable } from "@/components/farms/farm-table";
+import { HarvestExpressForm } from "@/components/harvest/harvest-express-form";
+import { UnsoldHarvestsCard } from "@/components/harvest/unsold-harvests-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -23,6 +25,7 @@ export const Route = createFileRoute("/_authenticated/farms/")({
 function FarmsPage() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [openHarvest, setOpenHarvest] = useState(false);
   const [editingFarm, setEditingFarm] = useState<Farm | null>(null);
   const { confirm, dialog } = useConfirm();
 
@@ -82,17 +85,23 @@ function FarmsPage() {
           variant="deep"
           icon={Sprout}
           eyebrow="Agriculture"
-          title="Exploitations agricoles"
-          description="Visualisez les sites de production, les cultures suivies et la superficie qui soutient votre activité."
+          title="Fermes & récoltes"
+          description="Une récolte = un seul écran : poids, prix, client, payé ou pas, dépenses."
           primaryStat={{ label: "Superficie suivie", value: `${superficie} ha` }}
           secondaryStats={[{ label: "Exploitations actives", value: activeFarms, tone: "success" }]}
           actions={
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="h-4 w-4" />
-                Nouvelle exploitation
+            <>
+              <Button size="lg" onClick={() => setOpenHarvest(true)}>
+                <Sprout className="h-4 w-4" />
+                Enregistrer une récolte
               </Button>
-            </DialogTrigger>
+              <DialogTrigger asChild>
+                <Button variant="outline">
+                  <Plus className="h-4 w-4" />
+                  Nouvelle ferme
+                </Button>
+              </DialogTrigger>
+            </>
           }
         />
 
@@ -103,6 +112,17 @@ function FarmsPage() {
           <FarmForm farm={editingFarm} onSuccess={refresh} />
         </DialogContent>
       </Dialog>
+
+      <Dialog open={openHarvest} onOpenChange={setOpenHarvest}>
+        <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Enregistrer une récolte</DialogTitle>
+          </DialogHeader>
+          <HarvestExpressForm onDone={() => setOpenHarvest(false)} />
+        </DialogContent>
+      </Dialog>
+
+      <UnsoldHarvestsCard />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard

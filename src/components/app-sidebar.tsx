@@ -162,7 +162,7 @@ const navigationGroups: readonly NavigationGroup[] = [
   {
     label: "Agriculture & stocks",
     items: [
-      { title: "Fermes", url: "/farms", icon: Sprout },
+      { title: "Fermes & récoltes", url: "/farms", icon: Sprout },
       { title: "Contrats", url: "/contracts", icon: FileSignature },
       { title: "Stocks", url: "/stocks", icon: Package, permission: "stocks.read" },
     ],

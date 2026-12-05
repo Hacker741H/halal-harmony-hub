@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Sprout } from "lucide-react";
 import { toast } from "sonner";
@@ -22,10 +22,9 @@ import { Label } from "@/components/ui/label";
 import { OperationalHero } from "@/components/ui/operational-hero";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ClientSelect } from "@/components/selects/entity-selects";
+import { HarvestExpressForm } from "@/components/harvest/harvest-express-form";
 import { useConfirm } from "@/hooks/use-confirm";
 
-import { createCommercialSale } from "@/lib/commercial-sales.functions";
 import {
   cancelHarvestPlan,
   closeHarvest,
@@ -174,14 +173,13 @@ function HarvestDetailPage() {
             ) : null}
             {status === "DELIVERED" ? (
               <>
-                <Button disabled={closeMutation.isPending} onClick={() => closeMutation.mutate()}>Clôturer</Button>
                 <Button
-                  variant="outline"
                   disabled={!availabilityQuery.data || availabilityQuery.data.hasLegacySale || availabilityQuery.data.remainingKg <= 0}
                   onClick={() => setDialog("createSale")}
                 >
-                  Créer une vente
+                  Vendre
                 </Button>
+                <Button variant="outline" disabled={closeMutation.isPending} onClick={() => closeMutation.mutate()}>Clôturer</Button>
               </>
             ) : null}
             {status === "CLOSED" ? (
@@ -190,7 +188,7 @@ function HarvestDetailPage() {
                 disabled={!availabilityQuery.data || availabilityQuery.data.hasLegacySale || availabilityQuery.data.remainingKg <= 0}
                 onClick={() => setDialog("createSale")}
               >
-                Créer une vente
+                Vendre
               </Button>
             ) : null}
           </>
@@ -336,12 +334,17 @@ function HarvestDetailPage() {
 
       <RecordHarvestDialog open={dialog === "record"} onClose={() => setDialog(null)} harvestId={harvestId} onSaved={invalidate} />
       <RecordDeliveryDialog open={dialog === "deliver"} onClose={() => setDialog(null)} harvestId={harvestId} onSaved={invalidate} />
-      <CreateHarvestSaleDialog
-        open={dialog === "createSale"}
-        onClose={() => setDialog(null)}
-        harvest={harvest}
-        availability={availabilityQuery.data}
-      />
+      <Dialog open={dialog === "createSale"} onOpenChange={(value) => { if (!value) setDialog(null); }}>
+        <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+          <DialogHeader><DialogTitle>Vendre cette récolte</DialogTitle></DialogHeader>
+          {availabilityQuery.data ? (
+            <HarvestExpressForm
+              existingHarvest={{ id: harvest.id, farmId: harvest.farm_id, produit: harvest.produit, remainingKg: availabilityQuery.data.remainingKg }}
+              onDone={() => { setDialog(null); void invalidate(); }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <RescheduleDialog open={dialog === "reschedule"} onClose={() => setDialog(null)} harvestId={harvestId} onSaved={invalidate} />
       <RecurrenceDialog
         open={dialog === "recurrence"}
@@ -495,96 +498,6 @@ function RecordDeliveryDialog({
         </div>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
         <Button className="w-full" disabled={loading} onClick={submit}>{loading ? "Enregistrement…" : "Enregistrer"}</Button>
-      </div>
-    </DialogShell>
-  );
-}
-
-function CreateHarvestSaleDialog({
-  open, onClose, harvest, availability,
-}: {
-  open: boolean;
-  onClose: () => void;
-  harvest: { id: string; produit: string; farm_id: string };
-  availability: HarvestSaleAvailability | undefined;
-}) {
-  const navigate = useNavigate();
-  const [clientId, setClientId] = useState("");
-  const [quantite, setQuantite] = useState("");
-  const [prix, setPrix] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const remainingKg = availability?.remainingKg ?? 0;
-
-  useEffect(() => {
-    if (open) setQuantite(remainingKg > 0 ? String(remainingKg) : "");
-  }, [open, remainingKg]);
-
-  async function submit() {
-    const quantiteValue = Number(quantite);
-    const prixValue = Number(prix);
-    if (!clientId) { setError("Sélectionnez le client de la vente."); return; }
-    if (!Number.isFinite(quantiteValue) || quantiteValue <= 0) { setError("La quantité doit être positive."); return; }
-    if (quantiteValue > remainingKg) { setError(`La quantité ne peut pas dépasser le restant vendable (${remainingKg} kg).`); return; }
-    if (!Number.isFinite(prixValue) || prixValue < 0) { setError("Le prix au kg est obligatoire."); return; }
-    try {
-      setLoading(true);
-      setError(null);
-      const sale = await createCommercialSale({
-        data: {
-          client_id: clientId,
-          farm_id: harvest.farm_id,
-          business_location_id: null,
-          sale_date: new Date().toISOString().slice(0, 10),
-          reference: null,
-          notes: null,
-          lines: [
-            {
-              description: harvest.produit,
-              quantity: quantiteValue,
-              unit: "KG",
-              unit_price: prixValue,
-              inventory_item_id: null,
-              harvest_id: harvest.id,
-              farm_id: harvest.farm_id,
-            },
-          ],
-        },
-      });
-      toast.success("Vente créée — poursuivez la confirmation et la facturation depuis la fiche vente.");
-      onClose();
-      await navigate({ to: "/sales/$saleId", params: { saleId: sale.id } });
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <DialogShell open={open} onClose={onClose} title="Créer une vente">
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          {harvest.produit} — {remainingKg} kg restant vendable sur {availability?.poidsLivreKg ?? "—"} kg livré.
-        </p>
-        <div>
-          <Label>Client <span className="text-destructive">*</span></Label>
-          <ClientSelect value={clientId} onValueChange={setClientId} placeholder="Sélectionner un client" disabled={loading} />
-        </div>
-        <div>
-          <Label>Quantité vendue (kg)</Label>
-          <Input type="number" min="0.01" max={remainingKg || undefined} step="0.01" value={quantite} onChange={(e) => setQuantite(e.target.value)} />
-        </div>
-        <div>
-          <Label>Prix / kg (FCFA)</Label>
-          <Input type="number" min="0" step="0.01" value={prix} onChange={(e) => setPrix(e.target.value)} />
-        </div>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <p className="text-xs text-muted-foreground">
-          Cette vente crée une facture et une créance dans la Grande Fonction Commerciale — l'encaissement se fait ensuite, séparément, depuis la fiche vente.
-        </p>
-        <Button className="w-full" disabled={loading || remainingKg <= 0} onClick={submit}>{loading ? "Création…" : "Créer la vente"}</Button>
       </div>
     </DialogShell>
   );

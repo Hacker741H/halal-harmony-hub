@@ -51,7 +51,10 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 
+import { HarvestExpressForm } from "@/components/harvest/harvest-express-form";
 import { HarvestForm } from "@/components/harvest/harvest-form";
+import { UnsoldHarvestsCard } from "@/components/harvest/unsold-harvests-card";
+import { getFarmHarvestSummary } from "@/lib/harvest-express.functions";
 import { HarvestTable } from "@/components/harvest/harvest-table";
 
 import { ExpenseForm } from "@/components/expenses/expense-form";
@@ -97,6 +100,7 @@ function FarmDetailsPage() {
   const { confirm, dialog } = useConfirm();
 
   const [openHarvest, setOpenHarvest] = useState(false);
+  const [openExpress, setOpenExpress] = useState(false);
   const [actingHarvestId, setActingHarvestId] = useState<string | undefined>();
 
   const [openExpense, setOpenExpense] = useState(false);
@@ -137,6 +141,10 @@ function FarmDetailsPage() {
       getExpensesByFarm({
         data: farmId,
       }),
+  });
+  const { data: summary } = useQuery({
+    queryKey: ["farm-harvest-summary", farmId],
+    queryFn: () => getFarmHarvestSummary({ data: farmId }),
   });
   const { data: documents = [] } = useQuery({
     queryKey: ["farm-documents", farmId],
@@ -266,10 +274,20 @@ function FarmDetailsPage() {
   }
 
   return (
-    <div className="space-y-6">      <Dialog open={openHarvest} onOpenChange={setOpenHarvest}>
+    <div className="space-y-6">
+      <Dialog open={openExpress} onOpenChange={setOpenExpress}>
+        <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Enregistrer une récolte — {farm.nom}</DialogTitle>
+          </DialogHeader>
+          <HarvestExpressForm farmId={farmId} onDone={() => setOpenExpress(false)} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={openHarvest} onOpenChange={setOpenHarvest}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Nouvelle récolte</DialogTitle>
+            <DialogTitle>Planifier une récolte</DialogTitle>
           </DialogHeader>
 
           <HarvestForm farmId={farmId} onSuccess={refreshHarvests} />
@@ -323,36 +341,46 @@ function FarmDetailsPage() {
             <Badge variant={farmStatusVariant(farm.statut)} className="text-sm">
               {FARM_STATUS_LABELS[farm.statut] ?? farm.statut}
             </Badge>
-            <Button onClick={() => setOpenHarvest(true)}>
+            <Button size="lg" onClick={() => setOpenExpress(true)}>
               <Plus className="mr-2 h-4 w-4" />
-              Nouvelle récolte
+              Enregistrer une récolte
             </Button>
           </>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           icon={Sprout}
-          label="Culture"
-          value={farm.type_culture || "-"}
-          description="Type de culture suivi"
+          label="Récolté"
+          value={`${formatNumber(summary?.harvestedKg ?? 0)} kg`}
+          description={summary?.unsoldHarvests ? `${summary.unsoldHarvests} récolte(s) encore à vendre` : "Tout est vendu"}
+          tone={summary?.unsoldHarvests ? "warning" : "success"}
+        />
+        <MetricCard
+          icon={ArrowUpRight}
+          label="Ventes"
+          value={formatXOF(summary?.salesAmount ?? 0)}
+          description={`Encaissé : ${formatXOF(summary?.receivedAmount ?? 0)}`}
           tone="success"
         />
         <MetricCard
-          icon={Ruler}
-          label="Superficie"
-          value={`${formatNumber(farm.superficie ?? 0)} ha`}
-          description="Surface déclarée"
-          tone="info"
+          icon={Coins}
+          label="À encaisser"
+          value={formatXOF(summary?.dueAmount ?? 0)}
+          description="Ce que les clients doivent encore"
+          tone={summary?.dueAmount ? "warning" : "info"}
         />
         <MetricCard
-          icon={Coins}
-          label="Prix / kg"
-          value={formatXOF(farm.prix_kg ?? 0)}
-          description="Tarif de référence"
+          icon={(summary?.profit ?? 0) >= 0 ? TrendingUp : TrendingDown}
+          label="Bénéfice"
+          value={formatXOF(summary?.profit ?? 0)}
+          description={`Dépenses : ${formatXOF(summary?.expensesAmount ?? 0)}`}
+          tone={(summary?.profit ?? 0) >= 0 ? "success" : "danger"}
         />
       </div>
+
+      <UnsoldHarvestsCard farmId={farmId} />
 
       <Card>
 
@@ -361,6 +389,16 @@ function FarmDetailsPage() {
         </CardHeader>
 
         <CardContent className="grid gap-4 md:grid-cols-2">
+
+          <div className="flex items-center gap-2">
+            <Sprout className="h-4 w-4" />
+            {farm.type_culture || "-"}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Ruler className="h-4 w-4" />
+            {formatNumber(farm.superficie ?? 0)} ha
+          </div>
 
           <div className="flex items-center gap-2">
             <MapPin className="h-4 w-4" />
@@ -422,10 +460,6 @@ function FarmDetailsPage() {
             Alertes
           </TabsTrigger>
 
-          <TabsTrigger value="photos">
-            Photos
-          </TabsTrigger>
-
           <TabsTrigger value="map">
             Carte GPS
           </TabsTrigger>
@@ -451,13 +485,14 @@ function FarmDetailsPage() {
 
         <TabsContent value="harvests">
 
-          <div className="mb-4 flex justify-end">
-
-            <Button onClick={() => setOpenHarvest(true)}>
-              <Plus className="mr-2 h-4 w-4" />
-              Nouvelle récolte
+          <div className="mb-4 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={() => setOpenHarvest(true)}>
+              Planifier une récolte à venir
             </Button>
-
+            <Button onClick={() => setOpenExpress(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Enregistrer une récolte
+            </Button>
           </div>
 
           <HarvestTable
@@ -578,24 +613,6 @@ function FarmDetailsPage() {
           />
         </TabsContent>
 
-        <TabsContent value="photos">
-
-          <Card>
-
-            <CardHeader>
-              <CardTitle>Photos</CardTitle>
-            </CardHeader>
-
-            <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                Aucune photo enregistrée.
-              </div>
-            </CardContent>
-
-          </Card>
-
-        </TabsContent>
-
         <TabsContent value="map">
 
           <Card>
@@ -639,41 +656,11 @@ function FarmDetailsPage() {
         </TabsContent>
 
         <TabsContent value="stats">
-          {(() => {
-            // montant_total est une colonne generee (quantite_kg * prix_kg),
-            // et quantite_kg/prix_kg ne sont plus ecrits que par l'ancien
-            // circuit direct (sellHarvest) -- une recolte vendue via GFC
-            // (createCommercialSale) ou pas encore vendue a montant_total
-            // NULL pour toujours. Number(null) valant 0, les compter
-            // directement sous-estimait silencieusement les recettes ; on
-            // les exclut du total et on le dit, plutot que de les compter a
-            // 0 FCFA comme si de rien n'etait.
-            const soldDirect = harvests.filter((harvest: Harvest) => harvest.montant_total !== null);
-            const unaccountedCount = harvests.length - soldDirect.length;
-            const revenueTotal = soldDirect.reduce(
-              (total: number, harvest: Harvest) => total + Number(harvest.montant_total),
-              0,
-            );
-            const expenseTotal = expenses.reduce((total: number, expense: Expense) => total + Number(expense.amount), 0);
-            const profit = revenueTotal - expenseTotal;
-            return (
-              <div className="grid gap-4 md:grid-cols-3">
-                <MetricCard
-                  icon={ArrowUpRight}
-                  label="Recettes"
-                  value={formatXOF(revenueTotal)}
-                  description={
-                    unaccountedCount > 0
-                      ? `Circuit direct seulement -- ${unaccountedCount} récolte(s) hors total (vendue via GFC ou pas encore vendue)`
-                      : "Valeur des récoltes vendues via le circuit direct"
-                  }
-                  tone="success"
-                />
-                <MetricCard icon={ArrowDownRight} label="Dépenses" value={formatXOF(expenseTotal)} description="Total des dépenses liées" tone="danger" />
-                <MetricCard icon={profit >= 0 ? TrendingUp : TrendingDown} label="Bénéfice" value={formatXOF(profit)} description="Recettes moins dépenses" tone={profit >= 0 ? "success" : "warning"} />
-              </div>
-            );
-          })()}
+          <div className="grid gap-4 md:grid-cols-3">
+            <MetricCard icon={ArrowUpRight} label="Ventes" value={formatXOF(summary?.salesAmount ?? 0)} description={`${formatNumber(summary?.soldKg ?? 0)} kg vendus`} tone="success" />
+            <MetricCard icon={ArrowDownRight} label="Dépenses" value={formatXOF(summary?.expensesAmount ?? 0)} description="Total des dépenses liées" tone="danger" />
+            <MetricCard icon={(summary?.profit ?? 0) >= 0 ? TrendingUp : TrendingDown} label="Bénéfice" value={formatXOF(summary?.profit ?? 0)} description="Ventes moins dépenses" tone={(summary?.profit ?? 0) >= 0 ? "success" : "warning"} />
+          </div>
         </TabsContent>
       </Tabs>
 
