@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { MetricCard } from "@/components/ui/metric-card";
+import { DailyQuickEntry } from "@/components/shell/daily-quick-entry";
 import { ModuleHero } from "@/components/ui/module-hero";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getDashboardStats, type DashboardStats } from "@/lib/dashboard.functions";
@@ -143,6 +144,8 @@ function Dashboard() {
           description={isLoading ? undefined : dailySummary}
           stats={heroStats}
         />
+
+        <DailyQuickEntry />
 
         <section aria-labelledby="dashboard-kpis-title">
           <h2 id="dashboard-kpis-title" className="sr-only">Les indicateurs à lire maintenant</h2>
@@ -344,9 +347,9 @@ function Dashboard() {
         <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.8fr)]">
           <Card variant="section" className="p-5 sm:p-6">
             <SectionHeading
-              eyebrow="Actions rapides"
-              title="Passez à l’action"
-              description="Accédez directement aux espaces où les nouvelles opérations sont enregistrées."
+              eyebrow="Raccourcis"
+              title="Aller vers un module"
+              description="Pour la saisie du quotidien, utilisez la barre « Enregistrer » en haut de page."
             />
             <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <QuickAction to="/vehicles" icon={Car} label="Nouveau véhicule" description="Ouvrir la gestion du parc" />

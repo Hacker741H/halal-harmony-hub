@@ -6,31 +6,41 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { WalletSelect } from "@/components/selects/entity-selects";
+import { VehicleSelect, WalletSelect } from "@/components/selects/entity-selects";
 import {
   createVehicleMaintenance,
   getVehicleMaintenanceFinanceOperation,
   updateVehicleMaintenance,
   type VehicleMaintenance,
 } from "@/lib/vehicles.functions";
-import { getWallets } from "@/lib/wallet.functions";
 import { notifyMutationError } from "@/lib/notify-mutation-error";
+import { cn } from "@/lib/utils";
 
 type Props = {
-  vehicleId: string;
+  /** Véhicule concerné. Absent : l'utilisateur le choisit dans le formulaire. */
+  vehicleId?: string;
   maintenance?: VehicleMaintenance | null;
   onSuccess: () => void;
   onCancel: () => void;
 };
 
+const QUICK_TYPES = ["Vidange", "Pneus", "Freins", "Batterie", "Réparation", "Visite technique", "Lavage"];
+const LAST_WALLET_KEY = "vehicle-maintenance:last-wallet";
+
+function rememberedWallet() {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(LAST_WALLET_KEY) ?? "";
+}
+
 export function VehicleMaintenanceForm({
-  vehicleId,
+  vehicleId: fixedVehicleId,
   maintenance,
   onSuccess,
   onCancel,
 }: Props) {
   const [loading, setLoading] = useState(false);
-  const [date, setDate] = useState(maintenance?.date ?? "");
+  const [vehicleId, setVehicleId] = useState(fixedVehicleId ?? maintenance?.entity_id ?? "");
+  const [date, setDate] = useState(maintenance?.date ?? new Date().toISOString().slice(0, 10));
   const [type, setType] = useState(maintenance?.type ?? "");
   const [cost, setCost] = useState(maintenance?.cout?.toString() ?? "");
   const [kilometrage, setKilometrage] = useState(
@@ -38,12 +48,7 @@ export function VehicleMaintenanceForm({
   );
   const [provider, setProvider] = useState(maintenance?.prestataire ?? "");
   const [notes, setNotes] = useState(maintenance?.notes ?? "");
-  const [walletId, setWalletId] = useState("");
-
-  const { data: wallets = [] } = useQuery({
-    queryKey: ["wallets"],
-    queryFn: () => getWallets(),
-  });
+  const [walletId, setWalletId] = useState(() => (maintenance ? "" : rememberedWallet()));
 
   const { data: financeOperation } = useQuery({
     queryKey: ["vehicle-maintenance-finance", maintenance?.id],
@@ -53,13 +58,17 @@ export function VehicleMaintenanceForm({
   });
 
   useEffect(() => {
-    setWalletId(financeOperation?.wallet_id ?? "");
-  }, [financeOperation?.wallet_id]);
+    if (maintenance) setWalletId(financeOperation?.wallet_id ?? "");
+  }, [financeOperation?.wallet_id, maintenance]);
 
   async function save() {
     const numericCost = cost ? Number(cost) : 0;
     const numericKilometrage = kilometrage ? Number(kilometrage) : null;
 
+    if (!vehicleId) {
+      toast.error("Choisissez le véhicule.");
+      return;
+    }
     if (!date || !type.trim()) {
       toast.error("La date et le type d'entretien sont obligatoires.");
       return;
@@ -76,7 +85,7 @@ export function VehicleMaintenanceForm({
       return;
     }
     if (numericCost > 0 && !walletId) {
-      toast.error("Sélectionnez le wallet qui règle cet entretien.");
+      toast.error("Choisissez la caisse qui paie cet entretien.");
       return;
     }
 
@@ -101,6 +110,7 @@ export function VehicleMaintenanceForm({
       } else {
         await createVehicleMaintenance({ data: values });
         toast.success("Entretien ajouté.");
+        if (values.wallet_id) window.localStorage.setItem(LAST_WALLET_KEY, values.wallet_id);
       }
       onSuccess();
     } catch (error) {
@@ -114,45 +124,71 @@ export function VehicleMaintenanceForm({
   return (
     <div className="space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <Label htmlFor="vehicle-maintenance-date">Date</Label>
-          <Input id="vehicle-maintenance-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-        </div>
-        <div>
+        {!fixedVehicleId && !maintenance ? (
+          <div className="md:col-span-2">
+            <Label>Véhicule</Label>
+            <VehicleSelect value={vehicleId} onValueChange={setVehicleId} placeholder="Choisir le véhicule" />
+          </div>
+        ) : null}
+        <div className="md:col-span-2">
           <Label htmlFor="vehicle-maintenance-type">Type d'entretien</Label>
-          <Input id="vehicle-maintenance-type" value={type} onChange={(event) => setType(event.target.value)} />
+          <div className="mb-2 mt-1 flex flex-wrap gap-2">
+            {QUICK_TYPES.map((quickType) => (
+              <button
+                key={quickType}
+                type="button"
+                onClick={() => setType(quickType)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-sm transition-colors",
+                  type === quickType ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+                )}
+              >
+                {quickType}
+              </button>
+            ))}
+          </div>
+          <Input id="vehicle-maintenance-type" placeholder="Ou tapez un autre type" value={type} onChange={(event) => setType(event.target.value)} />
         </div>
         <div>
           <Label htmlFor="vehicle-maintenance-cost">Coût (FCFA)</Label>
-          <Input id="vehicle-maintenance-cost" type="number" min="0" value={cost} onChange={(event) => setCost(event.target.value)} />
+          <Input id="vehicle-maintenance-cost" type="number" min="0" inputMode="numeric" value={cost} onChange={(event) => setCost(event.target.value)} />
         </div>
         <div>
-          <Label htmlFor="vehicle-maintenance-wallet">Wallet de paiement</Label>
+          <Label htmlFor="vehicle-maintenance-wallet">Payé depuis</Label>
           <WalletSelect
             id="vehicle-maintenance-wallet"
             value={walletId}
             onValueChange={setWalletId}
             disabled={Number(cost || 0) <= 0}
-            placeholder="Sélectionner un wallet"
+            placeholder="Choisir la caisse"
           />
           <p className="mt-1 text-xs text-muted-foreground">
-            Une dépense sera créée automatiquement si le coût est supérieur à zéro.
+            La dépense est enregistrée automatiquement dans cette caisse.
           </p>
         </div>
         <div>
-          <Label htmlFor="vehicle-maintenance-kilometrage">Kilométrage</Label>
-          <Input id="vehicle-maintenance-kilometrage" type="number" min="0" value={kilometrage} onChange={(event) => setKilometrage(event.target.value)} />
+          <Label htmlFor="vehicle-maintenance-date">Date</Label>
+          <Input id="vehicle-maintenance-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
         </div>
         <div>
-          <Label htmlFor="vehicle-maintenance-provider">Prestataire</Label>
+          <Label htmlFor="vehicle-maintenance-provider">Garage / prestataire</Label>
           <Input id="vehicle-maintenance-provider" value={provider} onChange={(event) => setProvider(event.target.value)} />
         </div>
       </div>
 
-      <div>
-        <Label htmlFor="vehicle-maintenance-notes">Notes</Label>
-        <Textarea id="vehicle-maintenance-notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
-      </div>
+      <details className="rounded-xl border p-4">
+        <summary className="cursor-pointer text-sm font-medium">Kilométrage et notes <span className="font-normal text-muted-foreground">(facultatif)</span></summary>
+        <div className="mt-3 grid gap-4 md:grid-cols-2">
+          <div>
+            <Label htmlFor="vehicle-maintenance-kilometrage">Kilométrage</Label>
+            <Input id="vehicle-maintenance-kilometrage" type="number" min="0" value={kilometrage} onChange={(event) => setKilometrage(event.target.value)} />
+          </div>
+          <div className="md:col-span-2">
+            <Label htmlFor="vehicle-maintenance-notes">Notes</Label>
+            <Textarea id="vehicle-maintenance-notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
+          </div>
+        </div>
+      </details>
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={onCancel} disabled={loading}>

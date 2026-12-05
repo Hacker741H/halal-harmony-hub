@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -10,14 +9,12 @@ import { WalletSelect } from "@/components/selects/entity-selects";
 
 import {
   createFinanceOperation,
-  FINANCE_OPERATION_TYPE_LABELS,
   updateFinanceOperation,
   type FinanceOperation,
 } from "@/lib/finance.functions";
 import { formatXOF } from "@/lib/format";
-
-import { getWallets } from "@/lib/wallet.functions";
 import { notifyMutationError } from "@/lib/notify-mutation-error";
+import { cn } from "@/lib/utils";
 
 type FinanceType =
   | "REVENUE"
@@ -30,47 +27,50 @@ type Props = {
   defaultType?: FinanceType;
 };
 
+/** Catégories les plus utilisées, proposées en un clic (le champ reste libre). */
+const QUICK_CATEGORIES: Record<FinanceType, string[]> = {
+  EXPENSE: ["Carburant", "Péage", "Entretien", "Réparation", "Salaire", "Achat de stock", "Loyer", "Divers"],
+  REVENUE: ["Recette", "Transport", "Vente", "Location"],
+  DEPOSIT: ["Versement", "Apport"],
+};
+
+const SUBMIT_LABELS: Record<FinanceType, string> = {
+  REVENUE: "Enregistrer la recette",
+  EXPENSE: "Enregistrer la dépense",
+  DEPOSIT: "Enregistrer le versement",
+};
+
+const today = () => new Date().toISOString().substring(0, 10);
+const walletMemoryKey = (type: FinanceType) => `finance-form:last-wallet:${type}`;
+
+function rememberedWallet(type: FinanceType) {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(walletMemoryKey(type)) ?? "";
+}
+
+function emptyForm(type: FinanceType) {
+  return {
+    wallet_id: rememberedWallet(type),
+    type,
+    amount: "",
+    category: "",
+    description: "",
+    operation_date: today(),
+    reference: "",
+  };
+}
+
 export function FinanceForm({
   onSuccess,
   operation,
   defaultType = "REVENUE",
 }: Props) {
-  const {
-    data: wallets = [],
-  } = useQuery({
-    queryKey: ["wallets"],
-    queryFn: () => getWallets(),
-  });
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [form, setForm] = useState({
-    wallet_id: "",
-    type: defaultType,
-    amount: "",
-    category: "",
-    description: "",
-    operation_date: new Date()
-      .toISOString()
-      .substring(0, 10),
-    reference: "",
-  });
+  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState(() => emptyForm(defaultType));
 
   useEffect(() => {
     if (!operation) {
-      setForm({
-        wallet_id: "",
-        type: defaultType,
-        amount: "",
-        category: "",
-        description: "",
-        operation_date: new Date()
-          .toISOString()
-          .substring(0, 10),
-        reference: "",
-      });
-
+      setForm(emptyForm(defaultType));
       return;
     }
 
@@ -84,45 +84,23 @@ export function FinanceForm({
           : defaultType,
       amount: String(operation.amount),
       category: operation.category ?? "",
-      description:
-        operation.description ?? "",
-      operation_date:
-        operation.operation_date ??
-        new Date()
-          .toISOString()
-          .substring(0, 10),
-      reference:
-        operation.reference ?? "",
+      description: operation.description ?? "",
+      operation_date: operation.operation_date ?? today(),
+      reference: operation.reference ?? "",
     });
-  }, [
-    operation,
-    defaultType,
-  ]);
+  }, [operation, defaultType]);
 
-  const isEditing =
-    !!operation;
+  const isEditing = !!operation;
+  const type = form.type as FinanceType;
 
   async function save() {
     if (!form.wallet_id) {
-      toast.error(
-        "Choisissez un wallet.",
-      );
+      toast.error("Choisissez la caisse.");
       return;
     }
 
-    if (!form.amount) {
-      toast.error(
-        "Le montant est obligatoire.",
-      );
-      return;
-    }
-
-    if (
-      Number(form.amount) <= 0
-    ) {
-      toast.error(
-        "Le montant doit être supérieur à zéro.",
-      );
+    if (!form.amount || Number(form.amount) <= 0) {
+      toast.error("Indiquez un montant supérieur à zéro.");
       return;
     }
 
@@ -130,60 +108,28 @@ export function FinanceForm({
       setLoading(true);
 
       const values = {
-        wallet_id:
-          form.wallet_id,
-        type:
-          form.type,
-        amount:
-          Number(form.amount),
-        category:
-          form.category.trim() ||
-          null,
-        description:
-          form.description.trim() ||
-          null,
-        operation_date:
-          form.operation_date,
-        reference:
-          form.reference.trim() ||
-          null,
-      };      if (isEditing && operation) {
-        await updateFinanceOperation({
-          data: {
-            id: operation.id,
-            values,
-          },
-        });
+        wallet_id: form.wallet_id,
+        type: form.type,
+        amount: Number(form.amount),
+        category: form.category.trim() || null,
+        description: form.description.trim() || null,
+        operation_date: form.operation_date,
+        reference: form.reference.trim() || null,
+      };
 
-        toast.success(
-          "Opération mise à jour.",
-        );
+      if (isEditing && operation) {
+        await updateFinanceOperation({ data: { id: operation.id, values } });
+        toast.success("Opération mise à jour.");
       } else {
-        await createFinanceOperation({
-          data: { operation: values },
-        });
-
-        toast.success(
-          "Opération enregistrée.",
-        );
+        await createFinanceOperation({ data: { operation: values } });
+        toast.success("Opération enregistrée.");
+        window.localStorage.setItem(walletMemoryKey(type), form.wallet_id);
       }
 
-      setForm({
-        wallet_id: "",
-        type: defaultType,
-        amount: "",
-        category: "",
-        description: "",
-        operation_date: new Date()
-          .toISOString()
-          .substring(0, 10),
-        reference: "",
-      });
-
+      setForm(emptyForm(defaultType));
       onSuccess();
     } catch (error) {
       console.error(error);
-
       notifyMutationError(error, "Une erreur est survenue.");
     } finally {
       setLoading(false);
@@ -191,241 +137,101 @@ export function FinanceForm({
   }
 
   return (
-    <div className="space-y-6">
-
-      <div className="grid gap-5 md:grid-cols-2">
+    <div className="space-y-5">
+      <div className="grid gap-4 md:grid-cols-2">
+        <div>
+          <Label htmlFor="finance-amount">Montant (FCFA)</Label>
+          <Input
+            id="finance-amount"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            autoFocus={!isEditing}
+            placeholder="0"
+            className="text-lg font-semibold"
+            value={form.amount}
+            onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
+          />
+        </div>
 
         <div>
-
-          <Label htmlFor="finance-wallet">
-            Wallet
-          </Label>
-
+          <Label htmlFor="finance-wallet">{type === "EXPENSE" ? "Payé depuis" : "Reçu dans"}</Label>
           <WalletSelect
             id="finance-wallet"
             value={form.wallet_id}
             onValueChange={(value) => setForm({ ...form, wallet_id: value })}
-            placeholder="Sélectionner un wallet..."
+            placeholder="Choisir la caisse…"
           />
-
-        </div>
-
-        <div>
-
-          <Label htmlFor="finance-type">
-            Type d'opération
-          </Label>
-
-          <Input
-            id="finance-type"
-            value={FINANCE_OPERATION_TYPE_LABELS[form.type] ?? form.type}
-            disabled
-            className="bg-muted font-semibold"
-          />
-
-        </div>
-
-        <div>
-
-          <Label htmlFor="finance-amount">
-            Montant (FCFA)
-          </Label>
-
-          <Input
-            id="finance-amount"
-            type="number"
-            placeholder="0"
-            value={form.amount}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                amount:
-                  e.target.value,
-              })
-            }
-          />
-
-        </div>
-
-        <div>
-
-          <Label htmlFor="finance-category">
-            Catégorie
-          </Label>
-
-          <Input
-            id="finance-category"
-            placeholder={
-              form.type ===
-              "REVENUE"
-                ? "Vente, Transport..."
-                : form.type ===
-                  "EXPENSE"
-                ? "Carburant, Salaire..."
-                : "Versement"
-            }
-            value={form.category}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                category:
-                  e.target.value,
-              })
-            }
-          />
-
-        </div>        <div>
-
-          <Label htmlFor="finance-description">
-            Description
-          </Label>
-
-          <Input
-            id="finance-description"
-            placeholder={
-              form.type ===
-              "REVENUE"
-                ? "Ex : Paiement transport Sago"
-                : form.type ===
-                  "EXPENSE"
-                ? "Ex : Achat carburant"
-                : "Ex : Dépôt Wave"
-            }
-            value={form.description}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                description:
-                  e.target.value,
-              })
-            }
-          />
-
-        </div>
-
-        <div>
-
-          <Label htmlFor="finance-date">
-            Date
-          </Label>
-
-          <Input
-            id="finance-date"
-            type="date"
-            value={
-              form.operation_date
-            }
-            onChange={(e) =>
-              setForm({
-                ...form,
-                operation_date:
-                  e.target.value,
-              })
-            }
-          />
-
         </div>
 
         <div className="md:col-span-2">
-
-          <Label htmlFor="finance-reference">
-            Référence de facture / dossier
-          </Label>
-
+          <Label htmlFor="finance-category">Catégorie</Label>
+          <div className="mb-2 mt-1 flex flex-wrap gap-2">
+            {QUICK_CATEGORIES[type]?.map((category) => (
+              <button
+                key={category}
+                type="button"
+                onClick={() => setForm({ ...form, category })}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-sm transition-colors",
+                  form.category === category ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+                )}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
           <Input
-            id="finance-reference"
-            placeholder={
-              form.type ===
-              "REVENUE"
-                ? "REC-2026-0001"
-                : form.type ===
-                  "EXPENSE"
-                ? "DEP-2026-0001"
-                : "VER-2026-0001"
-            }
-            value={form.reference}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                reference:
-                  e.target.value,
-              })
-            }
+            id="finance-category"
+            placeholder="Ou tapez une autre catégorie"
+            value={form.category}
+            onChange={(e) => setForm({ ...form, category: e.target.value })}
           />
-          <p className="mt-1 text-xs text-muted-foreground">Utilisez la même référence sur plusieurs opérations pour les regrouper dans la fiche Finance.</p>
-
         </div>
 
+        <div>
+          <Label htmlFor="finance-description">Note</Label>
+          <Input
+            id="finance-description"
+            placeholder={type === "EXPENSE" ? "Ex : gasoil camion KIA" : "Ex : recette moto 001"}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+          />
+        </div>
+
+        <div>
+          <Label htmlFor="finance-date">Date</Label>
+          <Input
+            id="finance-date"
+            type="date"
+            value={form.operation_date}
+            onChange={(e) => setForm({ ...form, operation_date: e.target.value })}
+          />
+        </div>
       </div>
 
-      <div className="rounded-xl border bg-muted/30 p-4">
+      <details className="rounded-xl border p-4">
+        <summary className="cursor-pointer text-sm font-medium">
+          Référence de dossier <span className="font-normal text-muted-foreground">(facultatif)</span>
+        </summary>
+        <Input
+          id="finance-reference"
+          className="mt-3"
+          placeholder="Ex : DEP-2026-0001"
+          value={form.reference}
+          onChange={(e) => setForm({ ...form, reference: e.target.value })}
+        />
+        <p className="mt-1 text-xs text-muted-foreground">Utilisez la même référence sur plusieurs opérations pour les regrouper dans la fiche Finance.</p>
+      </details>
 
-        <h3 className="font-semibold">
-          Résumé de l'opération
-        </h3>
-
-        <div className="mt-3 grid gap-2 text-sm">
-
-          <div className="flex justify-between">
-            <span>
-              Type
-            </span>
-
-            <span className="font-medium">
-              {FINANCE_OPERATION_TYPE_LABELS[form.type] ?? form.type}
-            </span>
-          </div>
-
-          <div className="flex justify-between">
-            <span>
-              Wallet
-            </span>
-
-            <span className="font-medium">
-              {wallets.find(
-                (w) =>
-                  w.id ===
-                  form.wallet_id,
-              )?.name ?? "-"}
-            </span>
-          </div>
-
-          <div className="flex justify-between">
-            <span>
-              Montant
-            </span>
-
-            <span className="font-bold">
-              {formatXOF(Number(form.amount) || 0)}
-            </span>
-          </div>
-
-        </div>
-
-      </div>      <Button
-        className="w-full"
-        disabled={loading}
-        onClick={save}
-      >
-        {loading ? (
-          isEditing ? (
-            "Mise à jour..."
-          ) : (
-            "Enregistrement..."
-          )
-        ) : isEditing ? (
-          "Mettre à jour l'opération"
-        ) : form.type ===
-          "REVENUE" ? (
-          "Enregistrer la recette"
-        ) : form.type ===
-          "EXPENSE" ? (
-          "Enregistrer la dépense"
-        ) : (
-          "Enregistrer le versement"
-        )}
+      <Button className="w-full" size="lg" disabled={loading} onClick={save}>
+        {loading
+          ? "Enregistrement…"
+          : isEditing
+            ? "Mettre à jour l'opération"
+            : `${SUBMIT_LABELS[type] ?? "Enregistrer"}${Number(form.amount) > 0 ? ` · ${formatXOF(Number(form.amount))}` : ""}`}
       </Button>
-
     </div>
   );
 }
